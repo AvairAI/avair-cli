@@ -12,6 +12,11 @@ export const untrustedKeys = new Set([
   // reference text it used, under their wire names.
   'draftedSubject', 'draftedBody', 'sentSubject', 'sentBody', 'questions',
   'answeredJson', 'unansweredJson', 'claimsJson', 'corpusJson', 'suggestedOwnerAction',
+  // A task that holds the stored reply: the template filled with the contact,
+  // and a subject built from the prospect's.
+  'templateSubject', 'templateBody',
+  // The prospect's message the draft answers.
+  'inboundFromName', 'inboundSubject', 'inboundBody',
   // Fields the server marks x-untrusted (F31; test/unit/untrustedKeys.test.ts
   // keeps the two in step): the company profile read from the website, a
   // task's account context, and use-case text.
@@ -22,6 +27,18 @@ export const untrustedKeys = new Set([
   'raw_text', 'analysis_json', 'case_study_text',
   // A LinkedIn check task's note on an activity: it can quote the prospect.
   'manual_notes',
+  // Why a skipped or closed task ended: a rep's own words on a skip (AVI-1225).
+  'skipReason',
+  // An Inbox thread (GET /inbox/thread-by-activity): the prospect's own text,
+  // what the classifier pulled from it, and the replacement a departure reply
+  // named (review C6, 2026-11-21), and the sender's display name. `subject`
+  // stays outside: the key is on our own content in many outputs.
+  'body_text', 'body_html', 'ai_extracted_json', 'replacement_name', 'replacement_email', 'from_name',
+  // A campaign's targets and use case (GET /campaigns/, GET /campaigns/{id}),
+  // and the case study they are read from: website and model text, which
+  // `campaigns show` printed unwrapped (X3, 2026-11-21).
+  'target_industries', 'target_company_size', 'target_location', 'use_case_customer', 'use_case_built_from',
+  'target_instructions', 'case_study_json',
 ]);
 
 export function wrapUntrusted(value: unknown): unknown {

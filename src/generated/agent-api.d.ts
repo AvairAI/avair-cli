@@ -1422,8 +1422,13 @@ export interface paths {
          *     For DRAFT_GENERATING_TARGETS specifically, also clears the orphan Redis
          *     lock and any stale pre-gen cache so the next attempt starts clean.
          *
+         *     A campaign on the creation orchestrator does not go back a step: its run
+         *     restarts at the first unfinished step (`resume_api_creation`). That includes a
+         *     run stopped at a review status it published on its way past.
+         *
          *     Status codes:
          *     - 200: reset succeeded; response is the updated campaign
+         *     - 423: the creation run's task is still running
          *     - 400: campaign too young (within MIN_RESET_AGE_SECONDS)
          *     - 403: not authorized (different tenant)
          *     - 404: campaign not found
@@ -2263,7 +2268,7 @@ export interface paths {
          * Get Contact Outreach Activities
          * @description Get all outreach activities for a specific contact with campaign context.
          *     Includes email sends, call attempts, replies, outcomes, meeting bookings, etc.
-         *     Ordered by touch number and attempt number.
+         *     Ordered newest event first (reply, else send, else planned time).
          */
         get: operations["get_contact_outreach_activities_api_v1_contacts__contact_id__outreach_activities_get"];
         put?: never;
@@ -2351,10 +2356,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel Verification
-         * @description Cancel in-progress email verification
-         *
-         *     Calls VerifyContacts API to cancel the job and sets cancellation flag.
-         *     May take a few seconds for task to stop.
+         * @description Internal implementation details omitted.
          */
         post: operations["cancel_verification_api_v1_email_verification_campaigns__campaign_id__cancel_post"];
         delete?: never;
@@ -2431,6 +2433,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/email-verification/campaigns/{campaign_id}/remove-unverified/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Remove Unverified
+         * @description What "Delete unverified" would do now: the contacts it deletes and the
+         *     contacts with history it pauses. Same partition as the removal.
+         */
+        get: operations["preview_remove_unverified_api_v1_email_verification_campaigns__campaign_id__remove_unverified_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/email-verification/campaigns/{campaign_id}/restart": {
         parameters: {
             query?: never;
@@ -2442,20 +2465,15 @@ export interface paths {
         put?: never;
         /**
          * Restart Verification
-         * @description Recover a FAILED or PARTIAL email verification run.
+         * @description Resume a FAILED, PARTIAL or CANCELLED run.
          *
-         *     Fetches the authoritative result set from VerifyContacts for the run's
-         *     existing job_id and backfills any missing classifications. If the API job
-         *     is complete on their side, the run is transitioned to COMPLETED and the
-         *     campaign's in_progress flag is cleared.
+         *     Reads the run's original verification job again from the last applied
+         *     result; no new job is sent, so no contact is checked twice. The run
+         *     finishes when the job does. Only before launch.
          *
          *     The `mode` field in the request is accepted for backward compatibility
-         *     but ignored — the endpoint always reconciles. This is the canonical
-         *     recovery path; it bypasses process_verification's atomic QUEUED→PROCESSING
-         *     guard (which caused the pre-fix ALREADY_PROCESSING dead-end on resume).
-         *
-         *     Returns 400 if the run has no usable VerifyContacts job_id. Returns 404
-         *     if the campaign or run does not exist.
+         *     and ignored. Returns 400 if the run has no provider job, 404 if the
+         *     campaign or run does not exist.
          */
         post: operations["restart_verification_api_v1_email_verification_campaigns__campaign_id__restart_post"];
         delete?: never;
@@ -2766,7 +2784,8 @@ export interface paths {
         };
         /**
          * Get Thread By Activity
-         * @description Get email thread linked to an outreach activity.
+         * @description Get email thread linked to an outreach activity. With no thread, a
+         *     sent email still comes back as one message rendered from its template.
          */
         get: operations["get_thread_by_activity_api_v1_inbox_thread_by_activity__activity_id__get"];
         put?: never;
@@ -2837,10 +2856,10 @@ export interface paths {
         };
         /**
          * Get My Completed Tasks
-         * @description Get completed/skipped/expired tasks for the current user, or the tenant with
-         *     `scope=all` (Admin/Manager, Q6).
+         * @description Get completed/skipped/expired/cancelled tasks for the current user, or the
+         *     tenant with `scope=all` (Admin/Manager, Q6).
          *
-         *     Returns paginated list of completed, skipped, or expired tasks.
+         *     Returns paginated list of finished tasks (`FINISHED_TASK_STATUSES`).
          *     `channel` ('CALL' | 'LINKEDIN') paginates one board column independently (AVI-660).
          *     If no real tasks exist, returns sample data to help users understand the feature.
          */
@@ -4271,6 +4290,12 @@ export interface components {
              * @default
              */
             label: string;
+            /** Places */
+            places?: {
+                [key: string]: unknown;
+            }[];
+            /** Regions */
+            regions?: string[];
             /**
              * Resolver Version
              * @default 1
@@ -5002,6 +5027,7 @@ export interface components {
             status: components["schemas"]["CampaignStatus"];
             /** Target Account Source */
             target_account_source?: string | null;
+            targeting?: components["schemas"]["CampaignTargeting"] | null;
             tenant: components["schemas"]["Tenant"];
             /** Tenant Id */
             tenant_id: string;
@@ -5122,6 +5148,14 @@ export interface components {
              * @default true
              */
             enable_transfer_to_human: boolean | null;
+            /**
+             * Few Accounts Alert Below
+             * @description Review Targets shows its "only N accounts found" alert when the list
+             *     is shorter than this: 20 for large, 30 for mid-sized or any size, 40
+             *     for small (utils/account_caps). Sent, not mirrored, for the same
+             *     reason as max_target_accounts.
+             */
+            readonly few_accounts_alert_below: number;
             /** Generated At */
             generated_at?: string | null;
             /** Id */
@@ -5536,6 +5570,7 @@ export interface components {
             /** Started At */
             started_at?: string | null;
             status: components["schemas"]["CampaignStatus"];
+            targeting?: components["schemas"]["CampaignTargeting"] | null;
             /** Updated At */
             updated_at?: string | null;
             /** Version */
@@ -5548,6 +5583,36 @@ export interface components {
             warmup_status?: string | null;
             /** Warmup Target Volume */
             warmup_target_volume?: number | null;
+        };
+        /**
+         * CampaignTargeting
+         * @description A campaign's target profile and use case, read-only, for the Campaigns
+         *     page tooltip and View Details → Overview (built by
+         *     services/campaign_targeting_summary). The names carry a target_ /
+         *     use_case_ prefix on purpose: the CLI wraps outside text by key name across
+         *     all of its output, so a plain `industries` or `location` would also wrap
+         *     the user's own Tools inputs.
+         */
+        CampaignTargeting: {
+            /**
+             * Own Account List
+             * @default false
+             */
+            own_account_list: boolean;
+            /** Target Company Size */
+            target_company_size?: string | null;
+            /** Target Industries */
+            target_industries?: string[];
+            /** Target Instructions */
+            target_instructions?: string | null;
+            /** Target Location */
+            target_location?: string | null;
+            /** Use Case Built From */
+            use_case_built_from?: components["schemas"]["CampaignUseCaseRef"][];
+            /** Use Case Customer */
+            use_case_customer?: string | null;
+            /** Use Case Url */
+            use_case_url?: string | null;
         };
         /**
          * CampaignTargetsUpdate
@@ -5655,6 +5720,16 @@ export interface components {
             status?: components["schemas"]["CampaignStatus"] | null;
             /** Touch Sequence Json */
             touch_sequence_json?: string | null;
+        };
+        /**
+         * CampaignUseCaseRef
+         * @description A Knowledge Base use case the campaign was built from.
+         */
+        CampaignUseCaseRef: {
+            /** Title */
+            title: string;
+            /** Url */
+            url?: string | null;
         };
         /**
          * CampaignUsingRef
@@ -6541,6 +6616,8 @@ export interface components {
             linkedin_eligible: boolean;
             /** Linkedin Url */
             linkedin_url?: string | null;
+            /** Location */
+            location?: string | null;
             /** Next Touch Scheduled At */
             next_touch_scheduled_at?: string | null;
             /** Notes */
@@ -6676,6 +6753,9 @@ export interface components {
             linkedin_eligible: boolean;
             /** Linkedin Url */
             linkedin_url?: string | null;
+            /** Location */
+            location?: string | null;
+            mail_host?: components["schemas"]["ContactMailHost"] | null;
             /** Next Touch Scheduled At */
             next_touch_scheduled_at?: string | null;
             /** Notes */
@@ -6703,6 +6783,21 @@ export interface components {
             title?: string | null;
             /** Updated At */
             updated_at?: string | null;
+        };
+        /**
+         * ContactMailHost
+         * @description Who receives the contact's email: the provider named by the domain's MX
+         *     hosts (GOOGLE, MICROSOFT, OTHER, UNKNOWN behind a gateway-only MX, NO_MX,
+         *     NONE) and the secure email gateway in front of it, if any. Values come from
+         *     fixed lists (services/mail_host_service.py), never from outside text.
+         */
+        ContactMailHost: {
+            /** Domain */
+            domain?: string | null;
+            /** Gateway */
+            gateway?: string | null;
+            /** Provider */
+            provider?: string | null;
         };
         /** ContactOutreachActivitiesResponse */
         ContactOutreachActivitiesResponse: {
@@ -6864,7 +6959,7 @@ export interface components {
          * ContactStatus
          * @enum {string}
          */
-        ContactStatus: "PENDING" | "ACTIVE_SEQUENCE" | "RESPONDED_POSITIVE" | "RESPONDED_NEGATIVE" | "UNSUBSCRIBED_ALL" | "UNSUBSCRIBED_CAMPAIGN" | "BOUNCED" | "LEAD_CREATED" | "MANUALLY_PAUSED" | "PAUSED_ERROR" | "DO_NOT_CONTACT" | "OUT_OF_OFFICE" | "COMPLETED" | "IN_CONVERSATION" | "OBJECTION_RECEIVED" | "AWAITING_REPLY_CHECK";
+        ContactStatus: "PENDING" | "ACTIVE_SEQUENCE" | "RESPONDED_POSITIVE" | "RESPONDED_NEGATIVE" | "UNSUBSCRIBED_ALL" | "UNSUBSCRIBED_CAMPAIGN" | "BOUNCED" | "LEAD_CREATED" | "MANUALLY_PAUSED" | "PAUSED_ERROR" | "DO_NOT_CONTACT" | "OUT_OF_OFFICE" | "COMPLETED" | "IN_CONVERSATION" | "OBJECTION_RECEIVED" | "AWAITING_REPLY_CHECK" | "REPLIED";
         /** ContactSyncItem */
         ContactSyncItem: {
             /** Account Industry */
@@ -7141,6 +7236,16 @@ export interface components {
             contacts_to_verify: number;
             /** Currency */
             currency: string;
+            /**
+             * Email Only Contacts
+             * @default 0
+             */
+            email_only_contacts: number;
+            /**
+             * Enrich Contacts
+             * @default 0
+             */
+            enrich_contacts: number;
             /** Estimated Cost */
             estimated_cost: string;
             /** Total Contacts */
@@ -7362,6 +7467,8 @@ export interface components {
             provisioning_started_at?: string | null;
             /** Provisioning Status */
             provisioning_status?: string | null;
+            /** Slow Ramp Recommended */
+            slow_ramp_recommended?: boolean | null;
             /** Smtp Host */
             smtp_host?: string | null;
             /** Smtp Port */
@@ -7376,6 +7483,8 @@ export interface components {
             updated_at?: string | null;
             /** Updated By User Id */
             updated_by_user_id?: string | null;
+            /** Warmup Advice */
+            warmup_advice?: string | null;
             /** Warmup Completion Date */
             warmup_completion_date?: string | null;
             /**
@@ -7383,6 +7492,8 @@ export interface components {
              * @default false
              */
             warmup_enabled: boolean;
+            /** Warmup Pause Reason */
+            warmup_pause_reason?: string | null;
             /** Warmup Start Date */
             warmup_start_date?: string | null;
             /** Warmup Status */
@@ -8560,8 +8671,18 @@ export interface components {
              * @default false
              */
             enable_warmup: boolean;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
             /** Mailbox Id */
             mailbox_id: string;
+            /**
+             * Sending Paused
+             * @default false
+             */
+            sending_paused: boolean;
             /** Spf Ok */
             spf_ok?: boolean | null;
         };
@@ -8635,6 +8756,10 @@ export interface components {
             createdAt: string;
             /** Id */
             id: string;
+            /** Notes */
+            notes?: string | null;
+            /** Outcome */
+            outcome?: string | null;
             /** Outreachactivityid */
             outreachActivityId?: string | null;
             /** Phonenumber */
@@ -8643,6 +8768,8 @@ export interface components {
             scheduledFor?: string | null;
             /** Sendstatusnote */
             sendStatusNote?: string | null;
+            /** Skipreason */
+            skipReason?: string | null;
             status: components["schemas"]["TaskStatus"];
             taskType: components["schemas"]["TaskType"];
             /** Touchlabel */
@@ -9044,7 +9171,7 @@ export interface components {
          *     Overrides three constraints from `OutreachActivityBase` because this is
          *     a RESPONSE schema (read from DB rows), not an input-validation one:
          *
-         *       - `touch_number: ge=0` instead of `ge=1` — Java's execution-engine
+         *       - `touch_number: ge=0` instead of `ge=1` — the Java campaign engine
          *         emits `touch_number=0` for kickoff / start-node activities, which
          *         is a legitimate value on the wire even though our own writers
          *         only ever produce >=1.
@@ -9096,6 +9223,8 @@ export interface components {
             email_subject?: string | null;
             /** Email Template Id */
             email_template_id?: string | null;
+            /** Email Template Key */
+            email_template_key?: string | null;
             /** Error Message */
             error_message?: string | null;
             /** @default PROD */
@@ -9728,6 +9857,11 @@ export interface components {
              * @default false
              */
             can_cancel: boolean;
+            /**
+             * Can Retry
+             * @default false
+             */
+            can_retry: boolean;
             /** Cancelled At */
             cancelled_at?: string | null;
             /** Case Study Source */
@@ -9738,6 +9872,8 @@ export interface components {
             case_study_title?: string | null;
             /** Case Study Url */
             case_study_url?: string | null;
+            /** Claimed At */
+            claimed_at?: string | null;
             /** Error Code */
             error_code?: string | null;
             /** Error Message */
@@ -10170,6 +10306,13 @@ export interface components {
              */
             skipped_not_eligible: number;
         };
+        /** RemoveUnverifiedPreviewResponse */
+        RemoveUnverifiedPreviewResponse: {
+            /** Delete Count */
+            delete_count: number;
+            /** Pause Count */
+            pause_count: number;
+        };
         /** RemoveUnverifiedRequest */
         RemoveUnverifiedRequest: {
             /**
@@ -10191,6 +10334,11 @@ export interface components {
             classifications_removed: string[];
             /** Message */
             message: string;
+            /**
+             * Total Paused
+             * @default 0
+             */
+            total_paused: number;
             /** Total Removed */
             total_removed: number;
         };
@@ -10203,7 +10351,7 @@ export interface components {
             body?: string | null;
             /**
              * Decision
-             * @description APPROVE | REJECT | REJECT_AND_HOLD | SEND_TEMPLATE
+             * @description APPROVE | REJECT | REJECT_AND_HOLD | SEND_TEMPLATE (browser only). A manual reply task takes APPROVE only.
              */
             decision: string;
             /**
@@ -10649,6 +10797,8 @@ export interface components {
              * @default false
              */
             in_progress: boolean;
+            /** Needs Check Count */
+            needs_check_count?: number | null;
             /**
              * Red Count
              * @default 0
@@ -11498,6 +11648,8 @@ export interface components {
             approvalExpiresAt?: string | null;
             /** Claimsjson */
             claimsJson?: string | null;
+            /** Contactstopped */
+            contactStopped?: boolean | null;
             /** Corpusjson */
             corpusJson?: string | null;
             /** Disposition */
@@ -11510,6 +11662,16 @@ export interface components {
             fallbackReason?: string | null;
             /** Id */
             id?: string | null;
+            /** Inboundbody */
+            inboundBody?: string | null;
+            /** Inboundfromemail */
+            inboundFromEmail?: string | null;
+            /** Inboundfromname */
+            inboundFromName?: string | null;
+            /** Inboundreceivedat */
+            inboundReceivedAt?: string | null;
+            /** Inboundsubject */
+            inboundSubject?: string | null;
             /**
              * Injectionscreenhit
              * @default false
@@ -11521,6 +11683,12 @@ export interface components {
             manualTaskId?: string | null;
             /** Questions */
             questions?: string[] | null;
+            /** Rejectresumessequence */
+            rejectResumesSequence?: boolean | null;
+            /** Replytoemail */
+            replyToEmail?: string | null;
+            /** Replytotestrecipient */
+            replyToTestRecipient?: boolean | null;
             /** Sentbody */
             sentBody?: string | null;
             /** Sentsubject */
@@ -11533,6 +11701,12 @@ export interface components {
             status?: string | null;
             /** Suggestedowneraction */
             suggestedOwnerAction?: string | null;
+            /** Templatebody */
+            templateBody?: string | null;
+            /** Templatekey */
+            templateKey?: string | null;
+            /** Templatesubject */
+            templateSubject?: string | null;
             /** Unansweredjson */
             unansweredJson?: string | null;
             /** Version */
@@ -15661,6 +15835,37 @@ export interface operations {
             };
         };
     };
+    preview_remove_unverified_api_v1_email_verification_campaigns__campaign_id__remove_unverified_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campaign_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoveUnverifiedPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     restart_verification_api_v1_email_verification_campaigns__campaign_id__restart_post: {
         parameters: {
             query?: never;
@@ -16278,6 +16483,10 @@ export interface operations {
                 contact_id?: string | null;
                 scheduled_after?: string | null;
                 scheduled_before?: string | null;
+                /** @description Finished at or after (completed_at, else updated_at for an expired task). */
+                completed_after?: string | null;
+                /** @description Finished at or before. */
+                completed_before?: string | null;
                 status?: components["schemas"]["TaskStatus"][] | null;
                 channel?: string | null;
                 page?: number;

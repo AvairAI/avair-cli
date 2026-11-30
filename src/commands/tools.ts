@@ -11,7 +11,7 @@ const prices = { 'find-accounts': 5, 'find-contacts': 2, 'enrich-contacts': 1, '
 const toolSummaries: Record<keyof typeof prices, string> = {
   'find-accounts': 'Find target accounts from a website (reserves 5 credits per requested account; charges 5 per trigger account, 2 per baseline account)',
   'find-contacts': 'Find contacts at one account (2 credits per contact)',
-  'enrich-contacts': 'Fill in the details of one contact (1 credit)',
+  'enrich-contacts': 'Fill in the details of one contact (1 credit, 0 when nothing is found)',
   'phone-tcpa-check': 'Check a phone number for line type, Do Not Call lists, litigators and complainers (2 credits)',
 };
 type ToolName = keyof typeof prices;

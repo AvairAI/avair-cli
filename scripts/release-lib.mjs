@@ -24,7 +24,17 @@ const forbiddenProviderPattern = new RegExp(
   'iu',
 );
 
+// The private repositories' names (built from pieces so this file does not trip its own scan).
+const privateRepositoryPattern = new RegExp(
+  `\\b(?:${[['generation', 'engine'].join('-'), ['execution', 'engine'].join('-')].join('|')})\\b`,
+  'iu',
+);
+
 const TEXT_PATTERNS = [
+  {
+    code: 'private_repository',
+    pattern: privateRepositoryPattern,
+  },
   {
     code: 'internal_hostname',
     pattern: /(?:https?:\/\/)?(?:[a-z0-9-]+\.)*a\.run\.app\b|\bqa(?:[.-][a-z0-9-]+)*\.avair\.ai\b/iu,

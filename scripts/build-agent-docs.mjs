@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Copies the agent docs into the avair-website repo, where Starlight renders
-// them under /resources (CLI plan D2, D3). The Markdown sources live here, in
-// generation-engine/docs; edit them here and run this script again:
+// them under /resources (CLI plan D2, D3). The Markdown sources live in this
+// repository's docs folder; edit them there and run this script again:
 //
 //   cd cli && npm run build && node scripts/build-agent-docs.mjs ../../avair-website
 //

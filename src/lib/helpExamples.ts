@@ -98,7 +98,7 @@ export const HELP_EXAMPLES: Record<string, string[]> = {
   'tasks skip': ['avair tasks skip TASK_ID --reason "Wrong person"'],
   'tasks reply': ['avair tasks reply TASK_ID --decision REJECT --draft-version 1', 'avair tasks reply TASK_ID --decision APPROVE --draft-version 1 --yes'],
   'tasks reply-draft': ['avair tasks reply-draft TASK_ID'],
-  'tasks reply-decide': ['avair tasks reply-decide TASK_ID --send --draft-version 1 --yes', 'avair tasks reply-decide TASK_ID --discard --draft-version 1'],
+  'tasks reply-decide': ['avair tasks reply-decide TASK_ID --send --draft-version 1 --yes', 'avair tasks reply-decide TASK_ID --hold --draft-version 1'],
   'events list': ['avair events list --type campaigns', 'avair events list --type activities --campaign-id CAMPAIGN_ID --limit 100', 'avair events list --type contacts --follow'],
   'companies list': ['avair companies list', 'avair companies list --include-archived'],
   'companies show': ['avair companies show COMPANY_ID'],

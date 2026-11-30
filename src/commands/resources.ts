@@ -39,7 +39,7 @@ export function registerResources(program: Command): void {
   tasks.command('complete <id>').description('Mark a task done with its outcome').requiredOption('--outcome <outcome>', 'the result of the task').option('--notes <notes>', 'notes to save on the task').option('--replied-at <date>', 'for a LinkedIn reply: when the person replied (ISO date or time)').action(async function (this: Command, id: string, o) { emit(this, await client(this).request(apiPath`/manual-tasks/${id}/complete`, { method: 'PUT', body: { outcome: o.outcome, notes: o.notes, replied_at: o.repliedAt } })); });
   tasks.command('skip <id>').description('Skip a task').requiredOption('--reason <reason>', 'why the task is skipped').action(async function (this: Command, id: string, o) { emit(this, await client(this).request(apiPath`/manual-tasks/${id}/skip`, { method: 'PUT', body: { skipReason: o.reason } })); });
   tasks.command('reply <id>').description('Decide on a drafted reply (sending it needs --yes)')
-    .requiredOption('--decision <decision>', 'APPROVE, REJECT, REJECT_AND_HOLD or SEND_TEMPLATE (EDIT is an alias for APPROVE)').requiredOption('--draft-version <n>', 'the version from reply-draft')
+    .requiredOption('--decision <decision>', 'APPROVE (send; EDIT is an alias), REJECT (send nothing; when rejectResumesSequence is true the contact goes back into the sequence) or REJECT_AND_HOLD (send nothing, keep the contact on hold: you reply yourself). A manual reply task takes APPROVE only').requiredOption('--draft-version <n>', 'the version from reply-draft')
     .option('--subject <subject>', 'the new subject, for APPROVE').option('--body <body>', 'the new body, for APPROVE').action(async function (this: Command, id: string, o) {
       const api = client(this);
       try {
@@ -49,12 +49,15 @@ export function registerResources(program: Command): void {
       }
     });
   tasks.command('reply-draft <id>').description('Show the drafted reply for a task').action(async function (this: Command, id: string) { emit(this, await client(this).request(apiPath`/manual-tasks/${id}/reply-draft`)); });
-  tasks.command('reply-decide <id>').description('Send or discard a drafted reply (--send needs --yes)')
-    .option('--send', 'send the drafted reply (needs --yes)').option('--discard', 'discard the draft').requiredOption('--draft-version <n>', 'the version from reply-draft')
+  tasks.command('reply-decide <id>').description('Send, discard or hold a drafted reply (--send needs --yes)')
+    .option('--send', 'send the drafted reply (needs --yes)')
+    .option('--discard', 'send nothing; when the draft says rejectResumesSequence, the contact goes back into the sequence')
+    .option('--hold', 'send nothing and keep the contact on hold: you reply yourself')
+    .requiredOption('--draft-version <n>', 'the version from reply-draft')
     .option('--subject <subject>', 'send this subject instead').option('--body <body>', 'send this body instead')
     .action(async function (this: Command, id: string, o) {
-      if (Boolean(o.send) === Boolean(o.discard)) throw new CliError('Give --send or --discard.', 2);
-      const decision = o.discard ? 'REJECT' : 'APPROVE';
+      if ([o.send, o.discard, o.hold].filter(Boolean).length !== 1) throw new CliError('Give one of --send, --discard or --hold.', 2);
+      const decision = o.hold ? 'REJECT_AND_HOLD' : o.discard ? 'REJECT' : 'APPROVE';
       const api = client(this);
       try {
         emit(this, await api.request(apiPath`/manual-tasks/${id}/reply-decision`, { method: 'POST', body: {

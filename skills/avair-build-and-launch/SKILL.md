@@ -21,7 +21,8 @@ Follow `../AGENTS.md`.
    `campaigns assess apply ID --step content --input result.json --finding P11-1`.
    A fix that redoes later steps asks first; pass `--yes` only after the user agrees.
 5. `campaigns readiness ID`. Report blockers with the returned app link, and the
-   `must_fix` items.
+   `must_fix` items. While Verify Contacts runs, `verify_contacts` is blocking and
+   test or launch is refused (exit 6): wait for it, or cancel it, then read again.
 6. A request for a draft does not authorize a launch. Launch or test only when
    the user asks for it now: `campaigns launch ID --yes` or
    `campaigns test ID --quick --yes`.

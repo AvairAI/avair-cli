@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+- Verify Contacts checks a contact with a full name and a company once in depth: its email and employment and, when the person is found, its current title, LinkedIn page, phone and `location` (a new contact field), plus personal details for opening lines. Other contacts get an email check. `--wait` on a verification can take up to about an hour for 400 contacts.
+- Live contact search and Verify Contacts work only before launch: a started campaign returns 409. A search with `personalize_only` returns 400; run Verify Contacts instead. A launch while a verification runs returns 409.
+- `campaigns contacts remove-unverified` deletes YELLOW and UNKNOWN contacts with an email together with RED by default, like the app's one "Delete unverified" button. `--no-yellow` keeps them; `--yellow` still works. Uploaded contacts are treated like Avair ones, a contact with no email is kept only when it came from local listings, and a contact already contacted is paused instead of deleted (the response's `total_paused`).
+
 ## 0.2.2
 
 - Homebrew: `brew install avairai/tap/avair` now puts the `avair` command on your PATH. In 0.2.0 and 0.2.1 the formula installed the package but never linked the command.

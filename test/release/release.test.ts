@@ -69,6 +69,8 @@ describe('public mirror', () => {
       { name: 'host.txt', content: `https://service.${['a', 'run', 'app'].join('.')}`, code: 'internal_hostname' },
       { name: 'token.txt', content: `${'avp_'}${'A'.repeat(40)}`, code: 'credential' },
       { name: 'notes.txt', content: ['serp', 'api'].join(''), code: 'forbidden_provider' },
+      { name: 'readme.md', content: `see ${['generation', 'engine'].join('-')}/docs`, code: 'private_repository' },
+      { name: 'types.d.ts', content: `Java's ${['Execution', 'Engine'].join('-')} emits`, code: 'private_repository' },
       { name: '.env.production', content: 'SAFE=value', code: 'environment_file' },
     ];
 
@@ -155,7 +157,7 @@ describe('release artifacts', () => {
     expect(workflow).toContain('SHA256SUMS');
     expect(workflow).toContain('AvairAI/avair-cli');
     expect(workflow).toContain('AvairAI/homebrew-tap');
-    expect(workflow).toContain('macos-14');
+    expect(workflow).toContain('macos-latest');
     expect(workflow).toContain('ubuntu-latest');
     expect(workflow).toContain('brew uninstall avair');
   });

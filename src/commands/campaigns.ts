@@ -667,10 +667,11 @@ export function registerCampaigns(program: Command): void {
         { id, check: `avair api GET /email-verification/campaigns/${id}/status` },
       ), `avair api GET /email-verification/campaigns/${id}/status`);
     });
-  contacts.command('remove-unverified <id>').description('Remove contacts that failed the email check (needs --yes)').option('--no-red', 'keep RED contacts').option('--yellow', 'also remove YELLOW contacts')
+  contacts.command('remove-unverified <id>').description('Delete unverified contacts: RED, and YELLOW or UNKNOWN with an email; a contact already contacted is paused instead (needs --yes)').option('--no-red', 'keep RED contacts').option('--yellow', 'also delete YELLOW and UNKNOWN contacts (the default)').option('--no-yellow', 'keep YELLOW and UNKNOWN contacts')
     .action(async function (this: Command, id: string, o) {
       emit(this, await client(this).request(apiPath`/email-verification/campaigns/${id}/remove-unverified`, {
-        method: 'POST', body: { remove_red: Boolean(o.red), remove_yellow: Boolean(o.yellow) },
+        // YELLOW goes with RED by default, as in the app's one "Delete unverified" button (A1).
+        method: 'POST', body: { remove_red: Boolean(o.red), remove_yellow: o.yellow !== false },
       }));
     });
   contacts.command('skip-verify <id>').description('Attest that contacts need no verification (needs --yes)')
@@ -691,7 +692,7 @@ export function registerCampaigns(program: Command): void {
     emit(this, readiness.mailboxes ?? readiness);
   });
   mailboxes.command('set <id>').description('Choose the mailboxes for this campaign').requiredOption('--mailbox <ids>', 'comma-separated mailbox ids')
-    .option('--warmup', 'enable warmup on these mailboxes').option('--campaign-version <n>', 'the campaign version you read')
+    .option('--warmup', 'ignored: AvairAI picks Slow Ramp or Already Warmed for each mailbox').option('--campaign-version <n>', 'the campaign version you read')
     .action(async function (this: Command, id: string, o) {
       const ids = csv(o.mailbox);
       if (!ids.length) throw new CliError('Give at least one id with --mailbox.', 2);
