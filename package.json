@@ -1,6 +1,6 @@
 {
   "name": "@avair/cli",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Command-line access to Avair campaigns, tasks, playbooks and tools",
   "license": "MIT",
   "homepage": "https://www.avair.ai/resources/cli",

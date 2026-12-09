@@ -28,6 +28,8 @@ type CampaignCreateOptions = {
   channels?: string;
   contentStyle?: string;
   assess?: string;
+  /** false with --no-account-sequences; commander gives true when the flag is absent. */
+  accountSequences?: boolean;
 };
 
 // Assess this step (docs/step-assessment-plan-2026-10-12.md).
@@ -117,6 +119,8 @@ export function campaignCreateBody(options: CampaignCreateOptions): Record<strin
     } } : {}),
     ...(style ? { campaign_style: style } : {}),
     ...(assessApplySteps(options.assess) !== undefined ? { assessment_apply_steps: assessApplySteps(options.assess) } : {}),
+    // Sent only to turn it off: the default request stays as it was.
+    ...(options.accountSequences === false ? { account_sequences: false } : {}),
     stop_at_targets: true,
   };
 }
@@ -393,6 +397,7 @@ export function registerCampaigns(program: Command): void {
     .option('--channels <channels>', 'comma-separated: email, manual_call, ai_call, linkedin')
     .option('--content-style <style>', 'campaign style, lower case with hyphens: standard, competitor-replacement, single-competitor-takeout, event-outreach, local-market-push, list-standard, event-list-follow-up, win-back, customer-expansion, partner-recruitment')
     .option('--assess <steps>', 'steps the build checks and improves by itself: all (default), none or a comma list of messaging, content and targets')
+    .option('--no-account-sequences', 'send the campaign emails to every contact; by default each target account gets its own email sequence')
     .option('--idempotency-key <key>', 'a retry with the same key and the same request returns the same campaign, not a second one; a different request with that key is refused (409); default: a new random key each run'))
     .action(async function (this: Command, o) {
       const created = await createCampaign(this, o);
@@ -408,12 +413,13 @@ export function registerCampaigns(program: Command): void {
     .option('--industry <industry>', 'one industry to target; only with --website')
     .option('--channels <channels>', 'comma-separated: email, manual_call, ai_call, linkedin; only with --website')
     .option('--content-style <style>', 'campaign style, lower case with hyphens: standard, competitor-replacement, single-competitor-takeout, event-outreach, local-market-push, list-standard, event-list-follow-up, win-back, customer-expansion, partner-recruitment; only with --website')
+    .option('--no-account-sequences', 'send the campaign emails to every contact; by default each target account gets its own email sequence; only with --website')
     .option('--idempotency-key <key>', 'with --website, protects the create step as on create (same key and request returns the same campaign; a different request is refused with 409); not needed for an existing campaign, where the server already returns the build in progress; default: a new random key each run'))
     .action(async function (this: Command, given: string | undefined, o) {
       const targeting = ['location', 'size', 'industry', 'channels', 'contentStyle'].filter(name => o[name] !== undefined);
       if (given && o.website) throw new CliError('Give a campaign id or --website, not both.', 2, { code: 'invalid_input' });
-      if (!o.website && targeting.length) {
-        throw new CliError('--location, --size, --industry, --channels and --content-style need --website.', 2, { code: 'invalid_input' });
+      if (!o.website && (targeting.length || o.accountSequences === false)) {
+        throw new CliError('--location, --size, --industry, --channels, --content-style and --no-account-sequences need --website.', 2, { code: 'invalid_input' });
       }
       let id: string;
       if (o.website) {

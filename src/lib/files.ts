@@ -3,8 +3,12 @@ import { basename } from 'node:path';
 
 import { CliError } from './errors.js';
 
-/** A local file as a multipart form with one `file` field (plus any text fields). */
-export async function fileForm(path: string, fields: Record<string, string | undefined> = {}): Promise<FormData> {
+/**
+ * A local file as a multipart form with one `file` field (plus any text fields).
+ * `type` sets the file part's content type; without it the part is sent with
+ * no type, as before, which the server reads as application/octet-stream.
+ */
+export async function fileForm(path: string, fields: Record<string, string | undefined> = {}, type?: string): Promise<FormData> {
   let bytes: Buffer;
   try {
     bytes = await readFile(path);
@@ -12,7 +16,7 @@ export async function fileForm(path: string, fields: Record<string, string | und
     throw new CliError(`Cannot read file ${path}.`, 2);
   }
   const form = new FormData();
-  form.append('file', new Blob([new Uint8Array(bytes)]), basename(path));
+  form.append('file', new Blob([new Uint8Array(bytes)], type ? { type } : undefined), basename(path));
   for (const [key, value] of Object.entries(fields)) if (value !== undefined) form.append(key, value);
   return form;
 }

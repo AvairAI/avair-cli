@@ -3776,6 +3776,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tools/enrich-accounts/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit Enrich Accounts
+         * @description Research the user's own accounts for trigger signals
+         *     (docs/enrich-accounts-tool-plan-2026-12-01.md).
+         */
+        post: operations["submit_enrich_accounts_api_v1_tools_enrich_accounts_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tools/enrich-accounts/uploads/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Enrich Accounts Csv */
+        post: operations["preview_enrich_accounts_csv_api_v1_tools_enrich_accounts_uploads_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tools/enrich-contacts/runs": {
         parameters: {
             query?: never;
@@ -4258,6 +4296,28 @@ export interface components {
             targetAccountRole?: string | null;
         };
         /**
+         * AccountSequencesApiStatus
+         * @description Progress of the per-account email sequences. The writing never blocks the campaign: an account with
+         *     no emails of its own gets the campaign emails.
+         */
+        AccountSequencesApiStatus: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "off" | "pending" | "writing" | "done";
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Written
+             * @default 0
+             */
+            written: number;
+        };
+        /**
          * AccountsGeoSchema
          * @description Structured form of accountsLocation, written by the location resolver
          *     (app/services/location_resolver.py). Read by every geography gate through
@@ -4651,8 +4711,22 @@ export interface components {
          * @enum {string}
          */
         BillingInterval: "MONTHLY" | "ANNUAL";
+        /** Body_preview_enrich_accounts_csv_api_v1_tools_enrich_accounts_uploads_preview_post */
+        Body_preview_enrich_accounts_csv_api_v1_tools_enrich_accounts_uploads_preview_post: {
+            /** Column Map */
+            column_map?: string | null;
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /** Sheet */
+            sheet?: string | null;
+        };
         /** Body_preview_enrich_contacts_csv_api_v1_tools_enrich_contacts_uploads_preview_post */
         Body_preview_enrich_contacts_csv_api_v1_tools_enrich_contacts_uploads_preview_post: {
+            /** Column Map */
+            column_map?: string | null;
             /**
              * File
              * Format: binary
@@ -4663,9 +4737,13 @@ export interface components {
              * @default false
              */
             personalize: boolean;
+            /** Sheet */
+            sheet?: string | null;
         };
         /** Body_preview_find_contacts_csv_api_v1_tools_find_contacts_uploads_preview_post */
         Body_preview_find_contacts_csv_api_v1_tools_find_contacts_uploads_preview_post: {
+            /** Column Map */
+            column_map?: string | null;
             /**
              * File
              * Format: binary
@@ -4681,16 +4759,22 @@ export interface components {
              * @default false
              */
             personalize: boolean;
+            /** Sheet */
+            sheet?: string | null;
             /** Titles */
             titles: string[];
         };
         /** Body_preview_phone_csv_api_v1_tools_phone_tcpa_check_uploads_preview_post */
         Body_preview_phone_csv_api_v1_tools_phone_tcpa_check_uploads_preview_post: {
+            /** Column Map */
+            column_map?: string | null;
             /**
              * File
              * Format: binary
              */
             file: string;
+            /** Sheet */
+            sheet?: string | null;
         };
         /** Body_upload_campaign_knowledge_doc_api_v1_campaigns__campaign_id__knowledge_upload_post */
         Body_upload_campaign_knowledge_doc_api_v1_campaigns__campaign_id__knowledge_upload_post: {
@@ -4813,6 +4897,8 @@ export interface components {
             ai_agent_last_synced_at?: string | null;
             /** Ai Agent Name */
             ai_agent_name?: string | null;
+            /** Ai Agent Setup Failure Reason */
+            ai_agent_setup_failure_reason?: string | null;
             /** Ai Agent Setup Successful */
             ai_agent_setup_successful?: boolean | null;
             /** Api Creation State */
@@ -5445,6 +5531,8 @@ export interface components {
         CampaignSummary: {
             /** Activation Blocked Reason */
             activation_blocked_reason?: string | null;
+            /** Ai Agent Setup Failure Reason */
+            ai_agent_setup_failure_reason?: string | null;
             /** Ai Agent Setup Successful */
             ai_agent_setup_successful?: boolean | null;
             /** Archived At */
@@ -7321,6 +7409,7 @@ export interface components {
         EmailConnectionType: "OAUTH" | "SMTP";
         /** EmailMailbox */
         EmailMailbox: {
+            address_change?: components["schemas"]["MailboxAddressChange"] | null;
             /** Blacklist Active */
             blacklist_active?: boolean | null;
             /** Campaign Count */
@@ -7561,13 +7650,51 @@ export interface components {
             /** Subject Template */
             subject_template?: string | null;
         };
+        /**
+         * EnrichAccountsAccount
+         * @description One account the user already has. Only the name is required.
+         */
+        EnrichAccountsAccount: {
+            /** Account Name */
+            account_name: string;
+            /** Domain */
+            domain?: string | null;
+            /** Location */
+            location?: string | null;
+        };
+        /** EnrichAccountsRunRequest */
+        EnrichAccountsRunRequest: {
+            /** Accounts */
+            accounts?: components["schemas"]["EnrichAccountsAccount"][];
+            /** Case Study Source Token */
+            case_study_source_token?: string | null;
+            /** Case Study Url */
+            case_study_url?: string | null;
+            /** Company Website */
+            company_website: string;
+            /** Guidance */
+            guidance?: string | null;
+            /** Industries */
+            industries?: string[];
+            /**
+             * Input Mode
+             * @default PLAYGROUND
+             * @enum {string}
+             */
+            input_mode: "PLAYGROUND" | "CSV";
+            /** Preview Token */
+            preview_token?: string | null;
+        };
         /** EnrichContactInput */
         EnrichContactInput: {
             /** City */
             city?: string | null;
             /** Company */
             company: string;
-            /** Country */
+            /**
+             * Country
+             * @description Country name or two-letter code; stored as the two-letter code.
+             */
             country?: string | null;
             /** Domain */
             domain?: string | null;
@@ -7639,6 +7766,12 @@ export interface components {
          *       - Per-tenant quota / concurrency cap — endpoint-level
          */
         ExternalCampaignCreateRequest: {
+            /**
+             * Account Sequences
+             * @description Write an email sequence for each target account and send it to that account's contacts in place of the campaign emails. false: every contact gets the campaign emails.
+             * @default true
+             */
+            account_sequences: boolean;
             ai_call_agent?: components["schemas"]["AICallAgentInput"] | null;
             /**
              * Assessment Apply Steps
@@ -7825,6 +7958,7 @@ export interface components {
         };
         /** ExternalCampaignStatusResponse */
         ExternalCampaignStatusResponse: {
+            account_sequences_status?: components["schemas"]["AccountSequencesApiStatus"] | null;
             api_creation_state?: components["schemas"]["APICreationState"] | null;
             /** Campaign Id */
             campaign_id: string;
@@ -7938,7 +8072,10 @@ export interface components {
             account_name: string;
             /** City */
             city?: string | null;
-            /** Country */
+            /**
+             * Country
+             * @description Country name or two-letter code; stored as the two-letter code.
+             */
             country?: string | null;
             /** Domain */
             domain?: string | null;
@@ -8647,6 +8784,19 @@ export interface components {
             messageTemplate?: string | null;
         };
         /**
+         * MailboxAddressChange
+         * @description What the app shows of `email_mailboxes.address_change`. The other keys
+         *     of the stored value (who asked, the pause to give back) are left out.
+         */
+        MailboxAddressChange: {
+            /** Error */
+            error?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** To */
+            to?: string | null;
+        };
+        /**
          * MailboxFallback
          * @enum {string}
          */
@@ -9249,6 +9399,8 @@ export interface components {
             manual_notes?: string | null;
             /** Manual Outcome */
             manual_outcome?: string | null;
+            /** Manual Task Status */
+            manual_task_status?: string | null;
             /** Manual Task Type */
             manual_task_type?: string | null;
             /** Meeting Scheduled At */
@@ -9315,6 +9467,16 @@ export interface components {
             /** Stopped Reason */
             stopped_reason?: string | null;
         };
+        /**
+         * OutreachPreviewAccountEmails
+         * @description The target account whose own emails this step shows (Review Targets opens its Emails dialog).
+         */
+        OutreachPreviewAccountEmails: {
+            /** Account Domain */
+            account_domain?: string | null;
+            /** Account Name */
+            account_name: string;
+        };
         /** OutreachPreviewCall */
         OutreachPreviewCall: {
             /**
@@ -9347,6 +9509,7 @@ export interface components {
         };
         /** OutreachPreviewEditLinks */
         OutreachPreviewEditLinks: {
+            account_emails?: components["schemas"]["OutreachPreviewAccountEmails"] | null;
             /** Account Name */
             account_name?: string | null;
             /**
@@ -9392,7 +9555,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "task" | "preview" | "template" | "masked";
+            source: "task" | "preview" | "account" | "template" | "masked";
             /** Subject */
             subject?: string | null;
             /** Text */
@@ -18074,6 +18237,74 @@ export interface operations {
             };
         };
     };
+    submit_enrich_accounts_api_v1_tools_enrich_accounts_runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrichAccountsRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_enrich_accounts_csv_api_v1_tools_enrich_accounts_uploads_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_preview_enrich_accounts_csv_api_v1_tools_enrich_accounts_uploads_preview_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     submit_enrich_contacts_api_v1_tools_enrich_contacts_runs_post: {
         parameters: {
             query?: never;
@@ -18482,6 +18713,7 @@ export interface operations {
         parameters: {
             query?: {
                 exclude?: string | null;
+                layout?: "standard" | "original" | "not_found";
             };
             header?: never;
             path: {

@@ -32,6 +32,15 @@ describe('campaign command request mapping', () => {
     });
   });
 
+  it('sends account_sequences only to turn it off', () => {
+    expect(campaignCreateBody({ website: 'https://example.com', accountSequences: true })).toEqual({
+      website_url: 'https://example.com', targeting: {}, stop_at_targets: true,
+    });
+    expect(campaignCreateBody({ website: 'https://example.com', accountSequences: false })).toEqual({
+      website_url: 'https://example.com', targeting: {}, account_sequences: false, stop_at_targets: true,
+    });
+  });
+
   it('omits channel and content overrides when their flags are absent', () => {
     expect(campaignCreateBody({ website: 'https://example.com' })).toEqual({
       website_url: 'https://example.com',

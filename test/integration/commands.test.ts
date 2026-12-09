@@ -703,6 +703,17 @@ describe('files', () => {
     expect(lastJson(out)).toEqual({ saved: file, bytes: 8 });
   });
 
+  it('exports a Tools run as the uploaded file with results, or its not-found rows', async () => {
+    respond = () => ({ bytes: Buffer.from('XLSXBYTES') });
+    const file = join(tmp, 'list-with-results.xlsx');
+    expect(await run('tools', 'runs', 'export', 'r1', '--layout', 'original', '--output', file)).toBe(0);
+    expect(readFileSync(file, 'utf8')).toBe('XLSXBYTES');
+    expect(seen.at(-1)).toMatchObject({ path: '/tools/runs/r1/download', query: { layout: 'original' } });
+    expect(await run('tools', 'runs', 'export', 'r1', '--output', file)).toBe(0);
+    expect(seen.at(-1)!.query).toEqual({});
+    expect(await run('tools', 'runs', 'export', 'r1', '--layout', 'everything', '--output', file)).toBe(2);
+  });
+
   it('previews a CSV locally without sending it', async () => {
     const file = join(tmp, 'contacts.csv');
     writeFileSync(file, 'email,first_name\na@x.example,Ann\nb@x.example,Bo\n');
@@ -1298,5 +1309,201 @@ describe('the internal switches still work, out of sight (AVI-1157)', () => {
     const error = lastJson(err).error;
     expect(error.message).toBe('Unknown environment: staging.');
     expect(error.message).not.toMatch(/\bqa\b|local/);
+  });
+});
+
+describe('tools --file: a file run, as the UI upload tab', () => {
+  const preview = (valid: number) => ({
+    preview_token: 'tok-1', counts: { rows: 3, valid, invalid: 3 - valid, duplicates: 0 }, credits_required: valid,
+    issues: [{ kind: 'changed', field: 'country', message: "Country 'United States' was changed to US.", count: 3, rows: [2, 3, 4] }],
+    sheet: 'Contacts', sheets: ['Notes', 'Contacts'],
+  });
+  const replies = (valid: number) => (request: Seen): Reply | undefined => {
+    if (request.path === '/agent-access/whoami') return { json: { tenant: { is_trial: false } } };
+    if (request.path.endsWith('/uploads/preview')) return { json: preview(valid) };
+    return undefined;
+  };
+
+  it('quote --file sends the file and sheet to the preview and spends nothing', async () => {
+    respond = replies(2);
+    const file = join(tmp, 'list.xlsx');
+    writeFileSync(file, 'XLSXBYTES');
+    expect(await run('tools', 'enrich-contacts', 'quote', '--file', file, '--sheet', 'Contacts')).toBe(0);
+    const request = seen.find(entry => entry.path === '/tools/enrich-contacts/uploads/preview')!;
+    expect(request.method).toBe('POST');
+    expect(request.contentType).toMatch(/^multipart\/form-data; boundary=/);
+    expect(request.body).toContain('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    expect(request.body).toContain('name="sheet"');
+    expect(request.body).toContain('XLSXBYTES');
+    expect(seen.some(entry => entry.path.endsWith('/runs'))).toBe(false);
+    const quoted = lastJson(out);
+    expect(quoted).toMatchObject({
+      preview_token: 'tok-1', reserves_up_to_credits: 2, counts: { valid: 2 },
+      start_with: 'avair tools enrich-contacts start --preview-token tok-1 --yes',
+    });
+    // Text read from the file is marked untrusted, never at the top (Codex F2).
+    expect(quoted.issues).toBeUndefined();
+    expect(quoted.sheets).toBeUndefined();
+    expect(quoted.untrusted).toMatchObject({ issues: [{ kind: 'changed' }], sheet: 'Contacts', sheets: ['Notes', 'Contacts'] });
+  });
+
+  it('start --preview-token runs exactly the approved quote: no new preview (Codex F1)', async () => {
+    respond = replies(2);
+    expect(await run('--yes', 'tools', 'find-contacts', 'start', '--preview-token', 'tok-approved', '--titles', 'VP Sales', '--depth', '5')).toBe(0);
+    expect(seen.some(entry => entry.path.endsWith('/uploads/preview'))).toBe(false);
+    const start = seen.find(entry => entry.path === '/tools/find-contacts/runs')!;
+    expect(JSON.parse(start.body)).toEqual({
+      input_mode: 'CSV', preview_token: 'tok-approved', titles: ['VP Sales'], max_contacts_per_account: 5,
+    });
+  });
+
+  it('start --preview-token without --yes names the quoted credits and sends no run', async () => {
+    respond = replies(2);
+    expect(await run('tools', 'enrich-contacts', 'start', '--preview-token', 'tok-approved')).toBe(4);
+    expect(lastJson(err).error.message).toBe('This run may reserve the credits quoted for that file. Re-run with --yes to confirm.');
+    expect(seen.some(entry => entry.path.endsWith('/runs'))).toBe(false);
+  });
+
+  it('start --file --dry-run shows the preview AND the paid run request, sending nothing (Codex F4)', async () => {
+    const file = join(tmp, 'list.csv');
+    writeFileSync(file, 'name,company\nJane,Acme\n');
+    expect(await run('--dry-run', 'tools', 'enrich-contacts', 'start', '--file', file)).toBe(0);
+    expect(seen).toEqual([]);
+    const shown = lastJson(out);
+    expect(shown.dry_run).toBe(true);
+    expect(shown.preview).toMatchObject({ method: 'POST', path: expect.stringContaining('/tools/enrich-contacts/uploads/preview') });
+    expect(shown.run).toMatchObject({
+      method: 'POST', path: expect.stringContaining('/tools/enrich-contacts/runs'),
+      body: { input_mode: 'CSV', preview_token: '<preview_token from the preview>' },
+      headers: { 'X-Avair-Confirm': 'yes', 'Idempotency-Key': expect.any(String) },
+    });
+  });
+
+  it('start --file runs the previewed file from its token, with the quoted credits', async () => {
+    respond = replies(2);
+    const file = join(tmp, 'list.csv');
+    writeFileSync(file, 'name,company\nJane,Acme\n');
+    expect(await run('--yes', 'tools', 'enrich', 'start', '--file', file)).toBe(0);
+    const upload = seen.find(entry => entry.path === '/tools/enrich-contacts/uploads/preview')!;
+    expect(upload.body).toContain('Content-Type: text/csv');
+    const start = seen.find(entry => entry.path === '/tools/enrich-contacts/runs')!;
+    expect(JSON.parse(start.body)).toEqual({ input_mode: 'CSV', preview_token: 'tok-1' });
+    expect(start.confirm).toBe('yes');
+  });
+
+  it('find-contacts start --file sends the titles and depth to both the preview and the run', async () => {
+    respond = replies(3);
+    const file = join(tmp, 'accounts.csv');
+    writeFileSync(file, 'account_name\nAcme\n');
+    expect(await run('--yes', 'tools', 'find-contacts', 'start', '--file', file, '--titles', 'VP Sales,CFO', '--depth', '5')).toBe(0);
+    const upload = seen.find(entry => entry.path === '/tools/find-contacts/uploads/preview')!;
+    expect(upload.body.match(/name="titles"/g)).toHaveLength(2);
+    expect(upload.body).toContain('name="max_contacts_per_account"');
+    const start = seen.find(entry => entry.path === '/tools/find-contacts/runs')!;
+    expect(JSON.parse(start.body)).toEqual({
+      input_mode: 'CSV', preview_token: 'tok-1', titles: ['VP Sales', 'CFO'], max_contacts_per_account: 5,
+    });
+  });
+
+  it('start --file with no runnable rows stops before any run (exit 2)', async () => {
+    respond = replies(0);
+    const file = join(tmp, 'bad.csv');
+    writeFileSync(file, 'name\nJane\n');
+    expect(await run('--yes', 'tools', 'phone-check', 'start', '--file', file)).toBe(2);
+    expect(lastJson(err).error.code).toBe('no_valid_rows');
+    expect(seen.some(entry => entry.path.endsWith('/runs'))).toBe(false);
+  });
+
+  it.each([
+    [['tools', 'enrich-contacts', 'quote'], '--company is required unless you give --file.'],
+    [['tools', 'phone-tcpa-check', 'start', '--yes'], '--phone is required unless you give --file.'],
+    [['tools', 'find-contacts', 'quote', '--titles', 'VP'], '--account is required unless you give --file.'],
+    [['tools', 'enrich-contacts', 'quote', '--file', 'x.csv', '--company', 'Acme'], 'Give --file or the options for one record, not both.'],
+    [['tools', 'enrich-contacts', 'quote', '--company', 'Acme', '--sheet', 'S'], '--sheet needs --file.'],
+    [['tools', 'enrich-contacts', 'start', '--file', 'x.csv', '--preview-token', 't'], 'Give --file or --preview-token, not both.'],
+    [['tools', 'phone-check', 'start', '--preview-token', 't', '--phone', '+1 555 010 0100'], 'Give --file or the options for one record, not both.'],
+  ])('%j refuses with exit 2 and sends nothing', async (args, message) => {
+    expect(await run(...args)).toBe(2);
+    expect(lastJson(err).error.message).toBe(message);
+    expect(seen).toEqual([]);
+  });
+
+  it('one-record runs are unchanged', async () => {
+    respond = replies(1);
+    // A name is required by the server (first and last, or a full name; Codex F7).
+    expect(await run('--yes', 'tools', 'enrich-contacts', 'start', '--company', 'Acme', '--first-name', 'Jane', '--last-name', 'Doe', '--email', 'jane@example.com')).toBe(0);
+    const start = seen.find(entry => entry.path === '/tools/enrich-contacts/runs')!;
+    expect(JSON.parse(start.body)).toEqual({
+      input_mode: 'PLAYGROUND', contact: { first_name: 'Jane', last_name: 'Doe', email: 'jane@example.com', company: 'Acme' },
+    });
+    expect(seen.some(entry => entry.path.endsWith('/uploads/preview'))).toBe(false);
+  });
+});
+
+describe('tools enrich-accounts (Enrich Accounts plan D5)', () => {
+  const whoami = (trial = false) => (request: Seen): Reply | undefined => {
+    if (request.path === '/agent-access/whoami') return { json: { tenant: { is_trial: trial } } };
+    if (request.path === '/tools/enrich-accounts/uploads/preview') {
+      return { json: { preview_token: 'tok-ea', counts: { rows: 2, valid: 2, invalid: 0, duplicates: 0 }, credits_required: 6 } };
+    }
+    return undefined;
+  };
+
+  it('quote prices 3 credits an account and reads "Name, website, location"', async () => {
+    respond = whoami();
+    expect(await run('tools', 'enrich-accounts', 'quote', '--website', 'example.com',
+      '--account', 'Acme Logistics, acmelogistics.com, Chicago, IL', '--account', 'Globex, LLC')).toBe(0);
+    expect(lastJson(out)).toMatchObject({
+      reserves_up_to_credits: 6,
+      accounts: [
+        { account_name: 'Acme Logistics', domain: 'acmelogistics.com', location: 'Chicago, IL' },
+        { account_name: 'Globex, LLC' },
+      ],
+    });
+    expect(seen.some(entry => entry.path.endsWith('/runs'))).toBe(false);
+  });
+
+  it('start sends the accounts, the website and the industry with the confirmation header', async () => {
+    respond = whoami();
+    expect(await run('--yes', 'tools', 'enrich-accounts', 'start', '--website', 'example.com',
+      '--industry', 'Logistics', '--guidance', 'Finance changes', '--case-study-url', 'https://example.com/story',
+      '--account', 'Acme, acme.com')).toBe(0);
+    const start = seen.find(entry => entry.path === '/tools/enrich-accounts/runs')!;
+    expect(JSON.parse(start.body)).toEqual({
+      input_mode: 'PLAYGROUND', company_website: 'example.com', industries: ['Logistics'],
+      guidance: 'Finance changes', case_study_url: 'https://example.com/story',
+      accounts: [{ account_name: 'Acme', domain: 'acme.com' }],
+    });
+    expect(start.confirm).toBe('yes');
+  });
+
+  it('a file runs the quoted preview token, with the website', async () => {
+    respond = whoami();
+    const file = join(tmp, 'accounts.csv');
+    writeFileSync(file, 'company,website\nAcme,acme.com\nGlobex,\n');
+    expect(await run('--yes', 'tools', 'enrich-accounts', 'start', '--website', 'example.com', '--file', file)).toBe(0);
+    expect(seen.find(entry => entry.path === '/tools/enrich-accounts/uploads/preview')).toBeTruthy();
+    const start = seen.find(entry => entry.path === '/tools/enrich-accounts/runs')!;
+    expect(JSON.parse(start.body)).toEqual({
+      input_mode: 'CSV', preview_token: 'tok-ea', company_website: 'example.com', industries: [],
+    });
+  });
+
+  it.each([
+    [['tools', 'enrich-accounts', 'quote', '--website', 'example.com'], '--account is required unless you give --file.'],
+    [['tools', 'enrich-accounts', 'quote', '--website', 'example.com', '--account', ', acme.com'], '--account ", acme.com" has no company name.'],
+  ])('%j refuses with exit 2 and sends nothing', async (args, message) => {
+    seen = [];
+    expect(await run(...args)).toBe(2);
+    expect(lastJson(err).error.message).toBe(message);
+    expect(seen).toEqual([]);
+  });
+
+  it('more than 5 accounts on a trial is refused before any run', async () => {
+    respond = whoami(true);
+    const accounts = ['A', 'B', 'C', 'D', 'E', 'F'].flatMap(name => ['--account', name]);
+    expect(await run('--yes', 'tools', 'enrich-accounts', 'start', '--website', 'example.com', ...accounts)).toBe(2);
+    expect(lastJson(err).error.message).toBe('One run researches up to 5 accounts on a trial; you gave 6.');
+    expect(seen.some(entry => entry.path.endsWith('/runs'))).toBe(false);
   });
 });
