@@ -15,12 +15,18 @@ Follow `../AGENTS.md`.
 2. Check the file on this computer first:
    `avair --json --no-input campaigns contacts import-preview ID --file contacts.csv`.
    Report rows it would reject and repeated addresses. It cannot see the Do Not
-   Contact list or the contact limit.
+   Contact lists or the contact limit.
 3. **Stop** when rows are rejected, and ask before importing.
 4. Import and wait for the result:
    `campaigns contacts add ID --file contacts.csv --wait`. Report what was added
    and what was left out, and why (invalid data, Do Not Contact, over the limit,
    repeated in the file).
+   Exit 4 `confirmation_required` means that contacts of the file are on a Do
+   Not Contact list, by person or by company, and nothing was uploaded. Show the
+   user the list (`error.do_not_contact`) and ask: leave them out (`--yes`), or
+   also upload the ones whose company is on the list (`--keep-listed --yes`)?
+   Never choose `--keep-listed` for the user. People on the list for contacts
+   are always left out.
 5. An import does not verify addresses. Verify only when asked, and only
    before launch: `campaigns contacts verify ID --wait` (a large list can take
    longer than the wait; on exit 11 check `campaigns readiness ID` later), then

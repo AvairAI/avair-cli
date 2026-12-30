@@ -9,6 +9,7 @@ import {
   buildOutcome, campaignOutcome, client, csv, download, emit, emitWaited, endedFailed, globals, readJsonFile, requireConfirmation, requireValue, toInt,
 } from './shared.js';
 import { apiPath } from '../lib/path.js';
+import { DNC_REASONS, dncQuestionJson, dncQuestionText, type DncQuestion } from '../lib/doNotContact.js';
 import type { AvairClient } from '../lib/http.js';
 
 // WhatsApp is not one: the create API refuses it (422 whatsapp_not_supported_by_api_launch).
@@ -205,7 +206,7 @@ const waitForCreation = (command: Command, id: string, o: { timeout?: string }) 
 
 type ActivityEntry = { id?: string; activity_type?: string; details?: string | null };
 type UploadDetails = Record<string, unknown>;
-type DncNotice = { count?: number; operation?: string; upload_id?: string; excluded?: Array<{ email: string; source: string }> };
+type DncNotice = { count?: number; operation?: string; upload_id?: string; excluded?: Array<{ email: string; source: string; matched_account?: string }> };
 
 const asEntries = (value: unknown): ActivityEntry[] => (Array.isArray(value) ? value as ActivityEntry[] : []);
 
@@ -228,23 +229,18 @@ export function findUploadResult(entries: ActivityEntry[], since: string | null,
   return null;
 }
 
-/** The Review Contacts reasons (ReviewContactsPage DNC_EXCLUSION_REASONS), in CLI words. */
-const DNC_REASONS: Record<string, string> = {
-  USER_LIST: 'on your Do Not Contact list',
-  TENANT_OPT_OUT: 'marked Do Not Contact on an earlier campaign',
-  TENANT_UNSUBSCRIBED: 'unsubscribed from your emails',
-  GLOBAL_SUPPRESSION: 'suppressed after a privacy request (contact support)',
-};
-
 export type UploadSummary = {
   campaign_id: string;
   status?: string;
   added: number;
   updated: number;
-  left_out: { invalid: number; do_not_contact: number; over_limit: number; repeated: number };
+  /** `do_not_contact` holds both lists; `company_do_not_contact` is the part of it left out by company. */
+  left_out: { invalid: number; do_not_contact: number; company_do_not_contact: number; over_limit: number; repeated: number };
+  /** Contacts that were added although their company is on the Do Not Contact list (--keep-listed). */
+  kept_company_do_not_contact: number;
   /** Contacts already in the campaign that were removed to make room for this upload. */
   removed_to_make_room: { uploaded_earlier: number; avair: number };
-  excluded: Array<{ email: string; reason: string }>;
+  excluded: Array<{ email: string; reason: string; matched_account?: string }>;
   excluded_more: number;
   message: string;
 };
@@ -267,6 +263,7 @@ export function uploadSummary(id: string, details: UploadDetails, campaign: Camp
   const leftOut = {
     invalid: count('contacts_skipped'),
     do_not_contact: count('contacts_excluded_do_not_contact'),
+    company_do_not_contact: count('contacts_excluded_company_do_not_contact'),
     over_limit: count('contacts_not_added_over_limit'),
     repeated: count('contacts_duplicate_in_file'),
   };
@@ -275,11 +272,16 @@ export function uploadSummary(id: string, details: UploadDetails, campaign: Camp
   // softly, so its addresses are shown only when it carries this upload's id.
   const ownNotice = typeof details.upload_id === 'string' && notice?.upload_id === details.upload_id;
   const excluded = ownNotice
-    ? (notice?.excluded ?? []).map(({ email, source }) => ({ email, reason: DNC_REASONS[source] ?? 'on a Do Not Contact list' }))
+    ? (notice?.excluded ?? []).map(({ email, source, matched_account }) => ({
+      email, reason: DNC_REASONS[source] ?? 'on a Do Not Contact list', ...(matched_account ? { matched_account } : {}),
+    }))
     : [];
+  const people = leftOut.do_not_contact - leftOut.company_do_not_contact;
+  const kept = count('contacts_kept_company_do_not_contact');
   const parts = [
     leftOut.invalid && `${leftOut.invalid} with invalid data`,
-    leftOut.do_not_contact && `${leftOut.do_not_contact} on a Do Not Contact list`,
+    people && `${people} on a Do Not Contact list`,
+    leftOut.company_do_not_contact && `${leftOut.company_do_not_contact} whose company is on your Do Not Contact list`,
     leftOut.over_limit && `${leftOut.over_limit} over the contact limit`,
     leftOut.repeated && `${leftOut.repeated} repeated in the file`,
   ].filter(Boolean);
@@ -294,23 +296,98 @@ export function uploadSummary(id: string, details: UploadDetails, campaign: Camp
     removed.avair && `${removed.avair} found by AvairAI`,
   ].filter(Boolean);
   const room = removedParts.length ? ` To make room, contacts already in the campaign were removed: ${removedParts.join(', ')}.` : '';
+  const keptText = kept ? ` ${kept} kept, although their company is on your Do Not Contact list.` : '';
   return {
     campaign_id: id,
     status: campaign.status,
     added,
     updated,
     left_out: leftOut,
+    kept_company_do_not_contact: kept,
     removed_to_make_room: removed,
     excluded,
     excluded_more: Math.max(0, leftOut.do_not_contact - excluded.length),
-    message: (total ? `${done}, ${total} left out: ${parts.join(', ')}.` : `${done}, none left out.`) + room,
+    message: (total ? `${done}, ${total} left out: ${parts.join(', ')}.` : `${done}, none left out.`) + keptText + room,
   };
 }
 
 export function uploadSummaryText(summary: UploadSummary): string {
-  const lines = [summary.message, ...summary.excluded.map(row => `  ${row.email} - ${row.reason}`)];
+  const lines = [summary.message, ...summary.excluded.map(row => `  ${row.email} - ${row.reason}${row.matched_account ? `: ${row.matched_account}` : ''}`)];
   if (summary.excluded_more) lines.push(`  and ${summary.excluded_more} more`);
   return lines.join('\n');
+}
+
+/**
+ * Upload a CSV. The server answers with a question when contacts of the file
+ * are on a Do Not Contact list, and saves nothing; the person's answer goes
+ * with the second request. `--yes` answers yes, and the list is still printed.
+ * The file is read once, so the answer goes with the rows that were checked.
+ */
+async function uploadContacts(command: Command, id: string, file: string, keepListed: boolean): Promise<unknown> {
+  const form = await fileForm(file);
+  const send = (choice: 'ask' | 'leave_out' | 'keep_companies') => {
+    form.set('do_not_contact', choice);
+    return client(command).request(apiPath`/campaigns/${id}/upload-contacts`, {
+      method: 'POST', form,
+      // Confirmed once here: the server's own check must not ask again (F23).
+      ...(choice === 'keep_companies' ? { headers: { 'X-Avair-Confirm': 'yes' } } : {}),
+    });
+  };
+  let question: DncQuestion;
+  try {
+    return await send('ask');
+  } catch (error) {
+    const asked = error instanceof CliError && error.details.code === 'needs_confirmation' ? error.details.do_not_contact : undefined;
+    if (!asked) throw error;
+    question = asked;
+  }
+  const g = globals(command);
+  // On stderr, so stdout holds only the result. In JSON mode a refusal below
+  // carries the list itself, and with --yes the list waits for the upload: a
+  // failure writes its own JSON, and stderr stays one value.
+  const showList = () => process.stderr.write(g.json
+    ? `${JSON.stringify({ do_not_contact: dncQuestionJson(question) })}\n` : `${dncQuestionText(question)}\n`);
+  if (!g.json) showList();
+
+  const { company_count: companies, add_if_kept: withListed, add_if_left_out: others } = question;
+  const keep = keepListed && companies > 0;
+  const adds = keep ? withListed : others;
+  const listed = `the ${companies === 1 ? 'contact' : `${companies} contacts`} of listed companies`;
+  if (!adds) {
+    throw new CliError(companies
+      ? `Nothing is left to upload without ${listed}. Nothing was uploaded. To keep them, run it again with --keep-listed.`
+      : `${question.total === 1 ? 'The contact is' : `All ${question.total} contacts are`} on your Do Not Contact list. There is nothing to add.`,
+    6, { code: 'nothing_to_upload', do_not_contact: question });
+  }
+  const prompt = keep ? `Keep them and upload ${adds}?` : `Leave them out and upload ${adds}?`;
+  const keepHint = companies && !keep ? `, or with --keep-listed to keep ${listed} and upload ${withListed}` : '';
+  if (g.json && g.input && !g.yes) showList();
+  if (!g.yes) {
+    const { confirmAction } = await import('../lib/confirm.js');
+    const hint = keepHint ? ` (To keep ${listed} and upload ${withListed}, answer no and use --keep-listed.)` : '';
+    if (!g.input || !await confirmAction(`${prompt}${hint}`)) {
+      throw new CliError(
+        `${companies + question.person_count} of ${question.total} contacts match your Do Not Contact lists. Nothing was uploaded. `
+        + `Re-run with --yes to ${keep ? 'keep them' : 'leave them out'} and upload ${adds}${keepHint}.`,
+        4, { code: 'confirmation_required', do_not_contact: question });
+    }
+  }
+  const result = await send(keep ? 'keep_companies' : 'leave_out');
+  if (g.json && g.yes) showList();
+  return result;
+}
+
+/** Why a Live Search cannot start, and the most companies it would search. An older server sends neither. */
+type LiveSearchState = { live_search_blocked_reason?: string | null; accounts_to_search?: number };
+
+/** What a Live Search does to the campaign, shown before it is confirmed. */
+export function liveSearchEffect(companies?: number): string {
+  const searched = companies === undefined ? 'your target companies'
+    : `up to ${companies} ${companies === 1 ? 'company' : 'companies'}`;
+  return `This runs a Live Search for this campaign. It searches ${searched} at about 2 to 3 minutes each, `
+    + 'adds only verified contacts, and deletes existing contacts it cannot verify, including uploaded ones. '
+    + 'If there is not enough room, it also replaces the lowest-ranked contacts Avair found, even verified ones. '
+    + 'Recommended only if you plan to run this campaign.';
 }
 
 type MustFix = { id: string; message: string; area?: string };
@@ -624,17 +701,17 @@ export function registerCampaigns(program: Command): void {
       });
   }
   contacts.command('import-preview <id>').requiredOption('--file <csv>', 'a CSV with a header row. Needs an email column; optional: first name, last name (or one name column), phone, title, company, LinkedIn URL, website, industry. Header names are matched loosely, ignoring case')
-    .description('Show the columns and row count of a CSV; nothing is sent, so it cannot see Do Not Contact rows or the contact limit (contacts add --wait reports those)')
+    .description('Show the columns and row count of a CSV; nothing is sent, so it cannot see Do Not Contact rows or the contact limit (contacts add shows those)')
     .action(async function (this: Command, _id: string, o) {
       let text: string;
       try { text = await readFile(o.file, 'utf8'); } catch { throw new CliError(`Cannot read file ${o.file}.`, 2); }
       emit(this, previewCsv(text));
     });
-  addWaitOptions(contacts.command('add <id>').description('Upload a CSV of contacts into the campaign. With --wait, prints how many were added and which rows were left out, and why').requiredOption('--file <csv>', 'a CSV with a header row. Needs an email column; optional: first name, last name (or one name column), phone, title, company, LinkedIn URL, website, industry. Header names are matched loosely, ignoring case; rows without a valid email are skipped'))
+  addWaitOptions(contacts.command('add <id>').description('Upload a CSV of contacts into the campaign. It shows the contacts on your Do Not Contact lists and asks before it leaves them out (needs --yes without a terminal). With --wait, prints how many were added and which rows were left out, and why').requiredOption('--file <csv>', 'a CSV with a header row. Needs an email column; optional: first name, last name (or one name column), phone, title, company, LinkedIn URL, website, industry. Header names are matched loosely, ignoring case; rows without a valid email are skipped')
+    .option('--keep-listed', 'also upload contacts whose company is on your Do Not Contact list for accounts; people on your list for contacts are always left out'))
     .action(async function (this: Command, id: string, o) {
-      const form = await fileForm(o.file);
       const api = client(this);
-      const upload = () => api.request(apiPath`/campaigns/${id}/upload-contacts`, { method: 'POST', form });
+      const upload = () => uploadContacts(this, id, o.file, Boolean(o.keepListed));
       if (!o.wait || globals(this).dryRun) { emit(this, await upload()); return; }
       // The upload's own activity entry is the result; the campaign's status
       // changes before that entry is written, so it is not waited on.
@@ -657,7 +734,24 @@ export function registerCampaigns(program: Command): void {
         method: 'PATCH', body: { deleted_contact_ids: ids }, headers: { 'X-Avair-Confirm': 'yes' },
       }));
     });
-  contacts.command('find-more <id>').description('Look for more contacts').action(async function (this: Command, id: string) { emit(this, await client(this).request(apiPath`/campaigns/${id}/find-more-contacts`, { method: 'POST' })); });
+  contacts.command('find-more <id>').description('Run a Live Search for more contacts at your target companies, before launch. It can take hours, adds only verified contacts and deletes contacts it cannot verify (needs --yes)')
+    .action(async function (this: Command, id: string) {
+      const api = client(this);
+      const search = apiPath`/campaigns/${id}/live-contact-search`;
+      // A dry run reads nothing back, so it only shows the start request.
+      if (!globals(this).dryRun) {
+        const state = await api.request(`${search}/status`) as LiveSearchState | null;
+        if (state?.live_search_blocked_reason) throw new CliError(state.live_search_blocked_reason, 6, { code: 'live_search_blocked' });
+        await requireConfirmation(this, liveSearchEffect(state?.accounts_to_search));
+      }
+      // Confirmed once here: the server's own check must not ask again (F23).
+      const started = await api.request(search, { method: 'POST', headers: { 'X-Avair-Confirm': 'yes' } }) as Record<string, unknown>;
+      if (globals(this).dryRun) { emit(this, started); return; }
+      const message = 'Live Search started. Until it finishes you cannot edit the earlier steps or remove unverified contacts. '
+        + `Avair emails you when it finishes. Check its progress with avair api GET ${search}/status, also in case it fails. `
+        + `Wait for it before you launch. To cancel it, run avair api POST ${search}/cancel.`;
+      emit(this, globals(this).json ? { run_id: started.run_id, status: started.status, message } : message);
+    });
   contacts.command('approve <id>').description('Finalize contacts (alias of campaigns finalize)')
     .action(async function (this: Command, id: string) { emit(this, await client(this).request(apiPath`/campaigns/${id}/finalize`, { method: 'POST' })); });
   addWaitOptions(contacts.command('verify <id>').description('Check the contact emails before launch').option('--all', 'verify every contact, not only unverified ones'))

@@ -117,7 +117,8 @@ describe('contact upload result (AVI-1122)', () => {
     });
     expect(summary).toEqual({
       campaign_id: 'c1', status: 'DRAFT_NEEDS_CONTACT_REVIEW', added: 4, updated: 0,
-      left_out: { invalid: 0, do_not_contact: 1, over_limit: 0, repeated: 0 },
+      left_out: { invalid: 0, do_not_contact: 1, company_do_not_contact: 0, over_limit: 0, repeated: 0 },
+      kept_company_do_not_contact: 0,
       removed_to_make_room: { uploaded_earlier: 0, avair: 0 },
       excluded: [{ email: 'p3@example.com', reason: 'suppressed after a privacy request (contact support)' }],
       excluded_more: 0,

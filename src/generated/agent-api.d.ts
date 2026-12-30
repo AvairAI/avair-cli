@@ -1817,6 +1817,12 @@ export interface paths {
          * Upload Contacts File
          * @description Accepts a CSV file of contacts, saves it to temporary storage,
          *     and triggers a background task for processing.
+         *
+         *     Contacts on a Do Not Contact list, by person or by company, are left out and
+         *     reported in the result. `do_not_contact=ask` answers 409 `needs_confirmation`
+         *     first when there are any, with the matches; nothing is saved. Repeat the
+         *     request with `leave_out`, or with `keep_companies` to add the ones whose
+         *     company is on the list. A person on the list for contacts is always left out.
          */
         post: operations["upload_contacts_file_api_v1_campaigns__campaign_id__upload_contacts_post"];
         delete?: never;
@@ -4813,6 +4819,8 @@ export interface components {
         };
         /** Body_upload_contacts_file_api_v1_campaigns__campaign_id__upload_contacts_post */
         Body_upload_contacts_file_api_v1_campaigns__campaign_id__upload_contacts_post: {
+            /** Do Not Contact */
+            do_not_contact?: ("ask" | "leave_out" | "keep_companies") | null;
             /**
              * File
              * Format: binary
@@ -4949,6 +4957,8 @@ export interface components {
             company_website_url?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Completion Percentage */
+            completion_percentage?: number | null;
             /** Contacts Count */
             contacts_count?: number | null;
             /** Contacts With Phone Count */
@@ -5792,7 +5802,7 @@ export interface components {
             name?: string | null;
             /**
              * Same Touch Per Company Daily Limit
-             * @description The most people at one company that get the same email (the same touch) on one day: null (no limit) or 1-5. New campaigns start at 3. Unlike most fields here an explicit null is meaningful: it turns the limit off. Omitted leaves it unchanged.
+             * @description The most people at one company that get the same email (the same touch) on one day: null (no limit) or 1-5. New campaigns start at 2. Unlike most fields here an explicit null is meaningful: it turns the limit off. Omitted leaves it unchanged.
              */
             same_touch_per_company_daily_limit?: number | null;
             /**
@@ -6744,6 +6754,8 @@ export interface components {
              * @default []
              */
             deleted_contact_ids: string[];
+            /** Do Not Contact */
+            do_not_contact?: ("ask" | "keep_companies") | null;
             /**
              * New Contacts
              * @default []
@@ -7581,6 +7593,8 @@ export interface components {
              * @default false
              */
             warmup_enabled: boolean;
+            /** Warmup Keeps Volume */
+            warmup_keeps_volume?: boolean | null;
             /** Warmup Pause Reason */
             warmup_pause_reason?: string | null;
             /** Warmup Start Date */
@@ -10058,6 +10072,11 @@ export interface components {
             industry_label: string;
             /** Industry Parent */
             industry_parent?: string | null;
+            /**
+             * Launch By Hand
+             * @default false
+             */
+            launch_by_hand: boolean;
             /** Launch Due At */
             launch_due_at?: string | null;
             /** Location Kind */
@@ -11054,7 +11073,7 @@ export interface components {
          * SubscriptionTier
          * @enum {string}
          */
-        SubscriptionTier: "STARTER" | "PROFESSIONAL" | "GROWTH" | "PROFESSIONAL_MANUAL" | "GROWTH_MANUAL";
+        SubscriptionTier: "STARTER" | "PROFESSIONAL" | "GROWTH" | "PROFESSIONAL_MANUAL" | "GROWTH_MANUAL" | "BUILDER" | "SYSTEM" | "CONCIERGE";
         /**
          * TCPAMode
          * @enum {string}

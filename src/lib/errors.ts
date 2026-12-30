@@ -1,3 +1,5 @@
+import { dncQuestion, type DncQuestion } from './doNotContact.js';
+
 export type AvairErrorBody = {
   code?: string;
   message?: string;
@@ -12,6 +14,8 @@ export type AvairErrorBody = {
   suggestions?: Array<Record<string, unknown>>;
   /** Who may own a playbook hand build (409 owner_choice_required); one `user_id` goes back as --owner. */
   choices?: OwnerChoice[];
+  /** The contacts of a file that are on a Do Not Contact list (409 needs_confirmation). */
+  do_not_contact?: DncQuestion;
 };
 
 export type OwnerChoice = { user_id: string; name: string; email?: string; persona_name?: string; assigned: boolean };
@@ -129,5 +133,6 @@ export function apiError(status: number, body: unknown, headers?: Headers): CliE
     retry_after: retryAfterSeconds(headers?.get('Retry-After')),
     suggestions: Array.isArray(detail.suggestions) ? detail.suggestions as Array<Record<string, unknown>> : undefined,
     choices,
+    do_not_contact: dncQuestion(detail.do_not_contact),
   }, status);
 }

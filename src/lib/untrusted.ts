@@ -39,6 +39,8 @@ export const untrustedKeys = new Set([
   // `campaigns show` printed unwrapped (X3, 2026-11-21).
   'target_industries', 'target_company_size', 'target_location', 'use_case_customer', 'use_case_built_from',
   'target_instructions', 'case_study_json',
+  // The entry on the Do Not Contact list for accounts that a contact matched.
+  'matched_account',
 ]);
 
 export function wrapUntrusted(value: unknown): unknown {

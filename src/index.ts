@@ -9,6 +9,7 @@ import { registerPlaybooks } from './commands/playbooks.js';
 import { registerMisc } from './commands/misc.js';
 import { registerResources } from './commands/resources.js';
 import { registerTools } from './commands/tools.js';
+import { dncQuestionJson } from './lib/doNotContact.js';
 import { CliError, ownerChoiceLines } from './lib/errors.js';
 import { addHelpExamples } from './lib/helpExamples.js';
 import { CLI_VERSION } from './version.js';
@@ -50,7 +51,7 @@ export async function main(argv = process.argv): Promise<void> {
   } catch (error) {
     const cli = error instanceof CliError ? error : new CliError((error as Error).message, 1);
     const json = argv.includes('--json');
-    const body = { error: { code: cli.details.code || 'cli_error', message: cli.message, hint: cli.details.hint, request_id: cli.details.request_id, app_url: cli.details.app_url, blocking_steps: cli.details.blocking_steps, choices: cli.details.choices } };
+    const body = { error: { code: cli.details.code || 'cli_error', message: cli.message, hint: cli.details.hint, request_id: cli.details.request_id, app_url: cli.details.app_url, blocking_steps: cli.details.blocking_steps, choices: cli.details.choices, do_not_contact: cli.details.do_not_contact && dncQuestionJson(cli.details.do_not_contact) } };
     const steps = cli.details.blocking_steps?.length ? `\nBlocking steps: ${cli.details.blocking_steps.join(', ')}` : '';
     const choices = cli.details.choices?.length ? ownerChoiceLines(cli.details.choices) : '';
     process.stderr.write(json ? `${JSON.stringify(body)}\n` : `Error: ${cli.message}${steps}${choices}\n`);

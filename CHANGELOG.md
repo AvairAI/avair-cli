@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5
+
+- `campaigns contacts add` checks both Do Not Contact lists before it uploads: people, and now the companies on your list for accounts. When contacts of the file match, it prints each one with the reason, uploads nothing yet and asks. Yes leaves them out and uploads the others. `--keep-listed` uploads the contacts whose company is on the list too; people on your list for contacts are always left out. **Scripts must pass `--yes`**: without a terminal and without `--yes`, a file with a match exits 4 and uploads nothing. When nobody is left to add, it exits 6. In `--json` the names are under `untrusted`. With `--wait`, the result says how many were left out by company (`left_out.company_do_not_contact`) and how many were kept (`kept_company_do_not_contact`).
+- `campaigns contacts find-more` now runs a Live Search, like Find More Contacts in the app. It searches your target companies, adds only verified contacts and can take hours. It deletes contacts it cannot verify, including uploaded ones, and when there is not enough room it replaces the lowest-ranked contacts Avair found. **It now needs a confirmation: scripts must pass `--yes`, or it exits 4.** When a search cannot start, the command says why and exits 6.
+- Starting a Live Search with `avair api POST /campaigns/ID/live-contact-search` asks for a confirmation too, in every version of the CLI.
+
 ## 0.2.4
 
 - Each target account now gets its own email sequence, sent to its contacts in place of the campaign emails. `campaigns create --no-account-sequences` (and `campaigns build --website … --no-account-sequences`) keeps the campaign emails for every contact. The campaign's `account_sequences_status` shows `state` (`off`, `pending`, `writing`, `done`), `written` and `total`; the writing never holds up the build.

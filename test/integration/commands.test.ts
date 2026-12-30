@@ -109,7 +109,7 @@ describe('R1 commands send the documented request to an agent route', () => {
     { args: ['campaigns', 'targets', 'find-more', 'c1'], method: 'POST', path: '/campaigns/c1/find-more-accounts' },
     { args: ['campaigns', 'contacts', 'list', 'c1'], method: 'GET', path: '/campaigns/c1/contacts/display' },
     { args: ['--yes', 'campaigns', 'contacts', 'remove', 'c1', '--contact', 'a,b'], method: 'PATCH', path: '/campaigns/c1/contacts/delta', body: { deleted_contact_ids: ['a', 'b'] } },
-    { args: ['campaigns', 'contacts', 'find-more', 'c1'], method: 'POST', path: '/campaigns/c1/find-more-contacts' },
+    { args: ['--yes', 'campaigns', 'contacts', 'find-more', 'c1'], method: 'POST', path: '/campaigns/c1/live-contact-search', confirm: true },
     { args: ['campaigns', 'contacts', 'verify', 'c1'], method: 'POST', path: '/email-verification/campaigns/c1/start', query: { verify_mode: 'unverified_only' } },
     { args: ['--yes', 'campaigns', 'contacts', 'remove-unverified', 'c1'], method: 'POST', path: '/email-verification/campaigns/c1/remove-unverified', body: { remove_red: true, remove_yellow: true }, confirm: true },
     { args: ['--yes', 'campaigns', 'contacts', 'remove-unverified', 'c1', '--yellow'], method: 'POST', path: '/email-verification/campaigns/c1/remove-unverified', body: { remove_red: true, remove_yellow: true }, confirm: true },
@@ -289,8 +289,86 @@ describe('campaigns contacts remove asks once (F23)', () => {
   });
 });
 
+describe('campaigns contacts find-more runs a Live Search (2026-12-21)', () => {
+  const status = '/campaigns/c1/live-contact-search/status';
+  const requests = () => seen.map(request => `${request.method} ${request.path}`);
+  const live = (state: Record<string, unknown>) => {
+    respond = request => (request.path === status ? { json: state } : { json: { run_id: 'run-1', status: 'PENDING', mode: 'FULL' } });
+  };
+
+  it('--yes reads the status, starts it once and says how to follow it', async () => {
+    live({ live_search_blocked_reason: null, accounts_to_search: 57 });
+    expect(await run('--yes', 'campaigns', 'contacts', 'find-more', 'c1')).toBe(0);
+    expect(requests()).toEqual([`GET ${status}`, 'POST /campaigns/c1/live-contact-search']);
+    expect(seen[1].confirm).toBe('yes');
+    const answer = lastJson(out);
+    expect(answer).toMatchObject({ run_id: 'run-1', status: 'PENDING' });
+    expect(answer.message).toContain('avair api GET /campaigns/c1/live-contact-search/status');
+    expect(answer.message).toContain('avair api POST /campaigns/c1/live-contact-search/cancel');
+    expect(answer.message).toContain('cannot edit the earlier steps');
+  });
+
+  it('without --yes and a terminal it starts nothing and says what a search does (exit 4)', async () => {
+    live({ live_search_blocked_reason: null, accounts_to_search: 57 });
+    expect(await run('campaigns', 'contacts', 'find-more', 'c1')).toBe(4);
+    expect(requests()).toEqual([`GET ${status}`]);
+    const { message } = lastJson(err).error;
+    expect(message).toContain('up to 57 companies');
+    expect(message).toContain('deletes existing contacts it cannot verify, including uploaded ones');
+    expect(message).toContain('replaces the lowest-ranked contacts Avair found, even verified ones');
+  });
+
+  it.each([[true], [false]])('a search that cannot start gives the reason and starts nothing (exit 6, --yes %s)', async yes => {
+    live({ live_search_blocked_reason: 'A live search is already in progress.', accounts_to_search: 0 });
+    expect(await run(...(yes ? ['--yes'] : []), 'campaigns', 'contacts', 'find-more', 'c1')).toBe(6);
+    expect(requests()).toEqual([`GET ${status}`]);
+    expect(lastJson(err).error.message).toBe('A live search is already in progress.');
+  });
+
+  it('a server without the new fields still asks, with no company count', async () => {
+    live({ open_slots: 100 });
+    expect(await run('campaigns', 'contacts', 'find-more', 'c1')).toBe(4);
+    expect(lastJson(err).error.message).toContain('It searches your target companies at about');
+    expect(lastJson(err).error.message).not.toContain('undefined');
+    process.exitCode = undefined;
+    expect(await run('--yes', 'campaigns', 'contacts', 'find-more', 'c1')).toBe(0);
+    expect(requests().at(-1)).toBe('POST /campaigns/c1/live-contact-search');
+  });
+
+  it('--dry-run shows the start request and sends nothing', async () => {
+    expect(await run('--dry-run', 'campaigns', 'contacts', 'find-more', 'c1')).toBe(0);
+    expect(seen).toEqual([]);
+    expect(lastJson(out)).toMatchObject({ dry_run: true, method: 'POST', path: '/api/v1/campaigns/c1/live-contact-search' });
+  });
+
+  it('a yes at the terminal is asked for once, not again by the server', async () => {
+    const { confirmAction } = await import('../../src/lib/confirm.js');
+    vi.mocked(confirmAction).mockClear();
+    vi.mocked(confirmAction).mockResolvedValueOnce(true);
+    respond = request => {
+      if (request.path === status) return { json: { live_search_blocked_reason: null, accounts_to_search: 1 } };
+      return request.confirm === 'yes' ? { json: { run_id: 'run-1', status: 'PENDING' } } : { status: 428, json: { detail: { message: 'Confirm?' } } };
+    };
+    const tty = { stdin: process.stdin.isTTY, stdout: process.stdout.isTTY };
+    process.stdin.isTTY = true;
+    process.stdout.isTTY = true;
+    try {
+      await main(['node', 'avair', '--api-url', baseUrl, 'campaigns', 'contacts', 'find-more', 'c1']);
+    } finally {
+      process.stdin.isTTY = tty.stdin;
+      process.stdout.isTTY = tty.stdout;
+    }
+    expect(Number(process.exitCode ?? 0)).toBe(0);
+    expect(confirmAction).toHaveBeenCalledTimes(1);
+    expect(String(vi.mocked(confirmAction).mock.calls[0][0])).toContain('up to 1 company at about');
+    // Plain output is the sentence, not a JSON record.
+    expect(out.join('')).toMatch(/^Live Search started\./);
+  });
+});
+
 describe('a crafted id is refused before any request (A3, S1)', () => {
   it.each([
+    [['campaigns', 'contacts', 'find-more', 'X/start#', '--yes']],
     [['campaigns', 'cancel', 'X/start#', '--yes']],
     [['campaigns', 'assess', 'run', 'X/start#']],
     [['campaigns', 'assess', 'apply', '../x', '--step', 'content', '--yes']],
@@ -526,6 +604,170 @@ describe('campaigns contacts add --wait (AVI-1122)', () => {
     expect(await run('campaigns', 'contacts', 'add', 'c1', '--file', file)).toBe(0);
     expect(lastJson(out)).toEqual({ message: 'queued', upload_id: 'up-1' });
     expect(seen.map(request => request.path)).toEqual(['/campaigns/c1/upload-contacts']);
+  });
+});
+
+describe('campaigns contacts add asks about the Do Not Contact lists', () => {
+  const file = join(tmp, 'ten.csv');
+  const upload = '/campaigns/c1/upload-contacts';
+  // The body that the server sends (backend services/do_not_contact_check.confirmation_detail;
+  // backend/tests/test_contact_upload_do_not_contact.py pins the same shape).
+  const question = {
+    total: 10, company_count: 4, person_count: 1, add_if_left_out: 5, add_if_kept: 9,
+    matches: [
+      { email: 'dana@acme.example', name: 'Dana Cole', company: 'Acme Corp', reason: 'COMPANY_LIST', matched_account: 'Acme Inc' },
+      { email: 'lee@other.example', name: null, company: null, reason: 'USER_LIST', matched_account: null },
+    ],
+  };
+  const ask = (body: Partial<typeof question> = {}) => {
+    respond = request => (request.path === upload && request.body.includes('ask')
+      ? { status: 409, json: { detail: { error: 'needs_confirmation', message: '5 of 10 contacts match your Do Not Contact lists.', do_not_contact: { ...question, ...body } } } }
+      : { json: { message: 'queued', upload_id: 'up-1' } });
+  };
+  const choices = () => seen.map(request => /name="do_not_contact"\r\n\r\n(\w+)/.exec(request.body)?.[1]);
+  const add = (...flags: string[]) => run(...flags.filter(flag => flag === '--yes'), 'campaigns', 'contacts', 'add', 'c1', '--file', file, ...flags.filter(flag => flag !== '--yes'));
+  /** Run without --json and with a terminal; `answer` is what the person types. */
+  async function atTerminal(answer: boolean, ...flags: string[]) {
+    const { confirmAction } = await import('../../src/lib/confirm.js');
+    vi.mocked(confirmAction).mockClear().mockResolvedValueOnce(answer);
+    const tty = { stdin: process.stdin.isTTY, stdout: process.stdout.isTTY };
+    process.stdin.isTTY = true;
+    process.stdout.isTTY = true;
+    try {
+      await main(['node', 'avair', '--api-url', baseUrl, 'campaigns', 'contacts', 'add', 'c1', '--file', file, ...flags]);
+    } finally {
+      process.stdin.isTTY = tty.stdin;
+      process.stdout.isTTY = tty.stdout;
+    }
+    return vi.mocked(confirmAction).mock.calls.map(call => call[0]);
+  }
+  beforeEach(() => writeFileSync(file, 'email\ndana@acme.example\n'));
+
+  it('nobody matches: one request, no question', async () => {
+    respond = () => ({ json: { message: 'queued', upload_id: 'up-1' } });
+    expect(await add()).toBe(0);
+    expect(choices()).toEqual(['ask']);
+  });
+
+  it('without a person and without --yes it uploads nothing, and --json has the names under untrusted', async () => {
+    ask();
+    expect(await add()).toBe(4);
+    expect(choices()).toEqual(['ask']);
+    const { error } = lastJson(err);
+    expect(error).toMatchObject({ code: 'confirmation_required', do_not_contact: { total: 10, company_count: 4, add_if_kept: 9 } });
+    expect(error.message).toBe('5 of 10 contacts match your Do Not Contact lists. Nothing was uploaded. Re-run with --yes to leave them out and upload 5, or with --keep-listed to keep the 4 contacts of listed companies and upload 9.');
+    expect(error.do_not_contact.untrusted.matches[0]).toMatchObject({ email: 'dana@acme.example', matched_account: 'Acme Inc' });
+    expect(error.do_not_contact.matches).toBeUndefined();
+  });
+
+  it('--yes leaves them out, and the list is still printed', async () => {
+    ask();
+    expect(await add('--yes')).toBe(0);
+    expect(choices()).toEqual(['ask', 'leave_out']);
+    expect(lastJson(out)).toEqual({ message: 'queued', upload_id: 'up-1' });
+    expect(lastJson(err).do_not_contact.untrusted.matches).toHaveLength(2);
+  });
+
+  it('--yes and a failed upload: stderr is one JSON value, the error', async () => {
+    ask();
+    const answer = respond;
+    respond = request => (request.body.includes('leave_out') ? { status: 503, json: { detail: 'Try again.' } } : answer(request));
+    expect(await add('--yes')).not.toBe(0);
+    expect(JSON.parse(err.join('')).error.message).toContain('Try again.');
+  });
+
+  it('the file changes while the person reads the list: the checked rows are uploaded', async () => {
+    ask();
+    const { confirmAction } = await import('../../src/lib/confirm.js');
+    const upload = atTerminal(true, '--keep-listed');
+    vi.mocked(confirmAction).mockReset().mockImplementationOnce(async () => { writeFileSync(file, 'email\nnew@acme.example\n'); return true; });
+    await upload;
+    expect(choices()).toEqual(['ask', 'keep_companies']);
+    expect(seen[1]!.body).toContain('dana@acme.example');
+    expect(seen[1]!.body).not.toContain('new@acme.example');
+  });
+
+  it('--keep-listed --yes keeps the companies and confirms for the server', async () => {
+    ask();
+    expect(await add('--yes', '--keep-listed')).toBe(0);
+    expect(choices()).toEqual(['ask', 'keep_companies']);
+    expect(seen[1]!.confirm).toBe('yes');
+  });
+
+  it('a person sees the list and answers yes', async () => {
+    ask();
+    const asked = await atTerminal(true);
+    expect(asked).toEqual(['Leave them out and upload 5? (To keep the 4 contacts of listed companies and upload 9, answer no and use --keep-listed.)']);
+    expect(choices()).toEqual(['ask', 'leave_out']);
+    const text = err.join('');
+    expect(text).toContain('Their company is on your list for accounts (4):\n  Dana Cole, dana@acme.example, Acme Corp: matches Acme Inc on your list\n  and 3 more');
+    expect(text).toContain('On your list for contacts, always left out (1):\n  lee@other.example: on your Do Not Contact list');
+  });
+
+  it('a person answers no: nothing is uploaded', async () => {
+    ask();
+    await atTerminal(false);
+    expect(process.exitCode).toBe(4);
+    expect(choices()).toEqual(['ask']);
+  });
+
+  it('--keep-listed asks once, not twice', async () => {
+    ask();
+    expect(await atTerminal(true, '--keep-listed')).toEqual(['Keep them and upload 9?']);
+    expect(choices()).toEqual(['ask', 'keep_companies']);
+    expect(seen[1]!.confirm).toBe('yes');
+  });
+
+  it('nobody is left without them: it stops, also with --yes', async () => {
+    ask({ total: 4, person_count: 0, add_if_left_out: 0, add_if_kept: 4 });
+    expect(await add('--yes')).toBe(6);
+    expect(choices()).toEqual(['ask']);
+    expect(lastJson(err).error).toMatchObject({ code: 'nothing_to_upload',
+      message: 'Nothing is left to upload without the 4 contacts of listed companies. Nothing was uploaded. To keep them, run it again with --keep-listed.' });
+  });
+
+  it('everybody is on the list for people: --keep-listed changes nothing', async () => {
+    ask({ total: 3, company_count: 0, person_count: 3, add_if_left_out: 0, add_if_kept: 0 });
+    expect(await add('--yes', '--keep-listed')).toBe(6);
+    expect(lastJson(err).error.message).toBe('All 3 contacts are on your Do Not Contact list. There is nothing to add.');
+  });
+
+  it('only people on the list: --keep-listed still leaves them out', async () => {
+    ask({ company_count: 0, person_count: 1, add_if_left_out: 9, add_if_kept: 9 });
+    expect(await add('--yes', '--keep-listed')).toBe(0);
+    expect(choices()).toEqual(['ask', 'leave_out']);
+  });
+
+  it('--wait reads the baseline before the answer and reports both groups', async () => {
+    let uploaded = false;
+    respond = request => {
+      if (request.path === upload) {
+        if (request.body.includes('ask')) return { status: 409, json: { detail: { error: 'needs_confirmation', do_not_contact: question } } };
+        uploaded = true;
+        return { json: { upload_id: 'up-1' } };
+      }
+      if (request.path === '/campaigns/c1/activity-log') {
+        return { json: uploaded ? [{ id: 'new', activity_type: 'CAMPAIGN_UPDATED', details: JSON.stringify({
+          upload_id: 'up-1', contacts_uploaded: 5, contacts_added_to_campaign: 5,
+          contacts_excluded_do_not_contact: 5, contacts_excluded_company_do_not_contact: 4,
+        }) }] : [] };
+      }
+      return { json: { id: 'c1', status: 'DRAFT_NEEDS_CONTACT_REVIEW', campaign_content: { dnc_contact_exclusions_json: {
+        count: 5, upload_id: 'up-1', excluded: [{ email: 'dana@acme.example', source: 'COMPANY_LIST', matched_account: 'Acme Inc' }],
+      } } } };
+    };
+    expect(await add('--yes', '--wait')).toBe(0);
+    expect(lastJson(out)).toMatchObject({
+      left_out: { do_not_contact: 5, company_do_not_contact: 4 }, kept_company_do_not_contact: 0,
+      message: '5 added, 5 left out: 1 on a Do Not Contact list, 4 whose company is on your Do Not Contact list.',
+      excluded: [{ email: 'dana@acme.example', reason: 'company on your Do Not Contact list', untrusted: { matched_account: 'Acme Inc' } }],
+    });
+  });
+
+  it('says how many were kept', async () => {
+    const { uploadSummary, uploadSummaryText } = await import('../../src/commands/campaigns.js');
+    const summary = uploadSummary('c1', { contacts_added_to_campaign: 9, contacts_excluded_do_not_contact: 1, contacts_kept_company_do_not_contact: 4 }, { id: 'c1' } as never);
+    expect(uploadSummaryText(summary)).toBe('9 added, 1 left out: 1 on a Do Not Contact list. 4 kept, although their company is on your Do Not Contact list.\n  and 1 more');
   });
 });
 
